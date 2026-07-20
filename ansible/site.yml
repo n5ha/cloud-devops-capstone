@@ -1,0 +1,126 @@
+- name: Configure Task Manager Server
+  hosts: target
+  become: yes
+  vars:
+    app_user: taskapp
+    app_group: deployers
+    app_dir: /opt/task-manager
+    repo_url: https://github.com/n5ha/cloud-devops-capstone.git
+
+  tasks:
+    - name: Create deployers group
+      ansible.builtin.group:
+        name: "{{ app_group }}"
+        state: present
+
+    - name: Create taskapp user
+      ansible.builtin.user:
+        name: "{{ app_user }}"
+        groups: "{{ app_group }}"
+        shell: /bin/bash
+        create_home: yes
+
+    - name: Add ec2-user to deployers group
+      ansible.builtin.user:
+        name: ec2-user
+        groups: "{{ app_group }}"
+        append: yes
+
+    - name: Install Node.js setup script
+      ansible.builtin.shell: curl -fsSL https://rpm.nodesource.com/setup_20.x | bash -
+      args:
+        creates: /etc/yum.repos.d/nodesource-el.repo
+
+    - name: Install Node.js and Git
+      ansible.builtin.yum:
+        name:
+          - nodejs
+          - git
+        state: present
+
+    - name: Remove existing app directory before clone
+      ansible.builtin.file:
+        path: "{{ app_dir }}"
+        state: absent
+
+    - name: Clone the app repository
+      ansible.builtin.git:
+        repo: "{{ repo_url }}"
+        dest: "{{ app_dir }}"
+        version: main
+        force: yes
+
+    - name: Set ownership of app directory
+      ansible.builtin.file:
+        path: "{{ app_dir }}"
+        owner: "{{ app_user }}"
+        group: "{{ app_group }}"
+        mode: '2775'
+        recurse: yes
+
+    - name: Set ACL for ec2-user on app directory
+      ansible.posix.acl:
+        path: "{{ app_dir }}"
+        entity: ec2-user
+        etype: user
+        permissions: rwx
+        state: present
+
+    - name: Install npm dependencies
+      ansible.builtin.command:
+        cmd: npm install
+        chdir: "{{ app_dir }}"
+      become_user: "{{ app_user }}"
+
+    - name: Create systemd service file
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/taskmanager.service
+        content: |
+          [Unit]
+          Description=Task Manager Node.js App
+          After=network.target
+
+          [Service]
+          Type=simple
+          User={{ app_user }}
+          Group={{ app_group }}
+          WorkingDirectory={{ app_dir }}
+          ExecStart=/usr/bin/node {{ app_dir }}/server.js
+          Restart=on-failure
+          RestartSec=5
+          Environment=NODE_ENV=production
+
+          [Install]
+          WantedBy=multi-user.target
+      notify: restart taskmanager
+
+    - name: Enable and start taskmanager service
+      ansible.builtin.systemd:
+        name: taskmanager
+        enabled: yes
+        state: started
+        daemon_reload: yes
+
+    - name: Install firewalld
+      ansible.builtin.yum:
+        name: firewalld
+        state: present
+
+    - name: Enable and start firewalld
+      ansible.builtin.systemd:
+        name: firewalld
+        enabled: yes
+        state: started
+
+    - name: Open port 3000
+      ansible.posix.firewalld:
+        port: 3000/tcp
+        permanent: yes
+        immediate: yes
+        state: enabled
+
+  handlers:
+    - name: restart taskmanager
+      ansible.builtin.systemd:
+        name: taskmanager
+        state: restarted
