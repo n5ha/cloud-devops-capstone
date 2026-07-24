@@ -1,0 +1,39 @@
+name: Build and Deploy
+
+on:
+  push:
+    branches: [ main ]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Check code for syntax errors
+        run: node -c server.js
+
+  deploy:
+    needs: build-and-test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy to server via NAT jump
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.SSH_PRIVATE_KEY }}" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh -o StrictHostKeyChecking=no -o ProxyCommand="ssh -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key -W %h:%p ${{ secrets.SSH_USER }}@${{ secrets.NAT_HOST }}" -i ~/.ssh/deploy_key ${{ secrets.SSH_USER }}@${{ secrets.APP_HOST }} '
+            cd /opt/task-manager &&
+            sudo -u taskapp git pull origin main &&
+            sudo -u taskapp npm install &&
+            sudo systemctl restart taskmanager
+          '
