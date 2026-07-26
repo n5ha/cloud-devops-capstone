@@ -1,0 +1,7 @@
+node_modules
+tasks.db
+.git
+.gitignore
+README.md
+ansible
+.github
